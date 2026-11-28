@@ -531,7 +531,8 @@ def get_month_sheet(sh, tanggal_obj):
         ws_m.update(range_name="A1", values=[HEADERS])
     return ws_m, _nama
 
-def load_all_records(sh, ws_utama):
+@st.cache_data(ttl=20, show_spinner=False)
+def load_all_records(_sh, _ws_utama):
     # Gabungin semua sheet perbulan + sheet utama, biar Dashboard / Riwayat / Laporan tetep kebaca
     all_rows = []
     try:
@@ -892,11 +893,11 @@ elif page == "Input Perawatan":
         if jenis_sarana == "B" and program in ["P3", "P6", "P12"]:                   
             for bn in (1, 2):
                 st.markdown(f"**Spring Plank — Bogie {bn}**")
-                initial_spring = pd.DataFrame({"Nomor": ["Nomor 1", "Nomor 2"], "Hasil Ukur": ["", ""]})
+                initial_spring = pd.DataFrame({"Posisi": [f"Bogie {bn} A", f"Bogie {bn} B"], "Hasil Ukur": ["", ""]})
                 special_tables[f"Spring_Plank_B{bn}"] = st.data_editor(
                     initial_spring, key=f"spring_plank_b{bn}", use_container_width=True,
-            hide_index=True, num_rows="fixed", disabled=["Nomor"],
-            column_config={"Nomor": st.column_config.TextColumn("Nomor", width=150),
+            hide_index=True, num_rows="fixed", disabled=["Posisi"],
+            column_config={"Posisi": st.column_config.TextColumn("Posisi", width=150),
                             "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=160, help="Tanda koma (,) diperbolehkan, contoh 12,5.")})
 
         center_plate = ""
@@ -1033,14 +1034,16 @@ elif page == "Input Perawatan":
                 for _, row in table.iterrows():
                     hasil = clean_text(row.get("Hasil Ukur", ""))
 
-                    # Spring Plank: Spring_Plank_B1 / Spring_Plank_B2
+                    # Spring Plank: simpan sesuai header spreadsheet "Spring plank B{bn} {sisi}".
                     if key.startswith("Spring_Plank_B"):
-                        match_bogie = re.search(r"_B(\d+)$", key)
-                        match_nomor = re.search(r"(\d+)$", str(row.get("Nomor", "")))
-                        if match_bogie and match_nomor:
+                        match_bogie = re.search(r"_B(\\d+)$", key)
+                        posisi = clean_text(row.get("Posisi", "")).upper()
+                        match_sisi = re.search(r"BOGIE\\s*(1|2)\\s*([AB])", posisi)
+                        if match_bogie and match_sisi:
                             bn = match_bogie.group(1)
-                            nomor = match_nomor.group(1)
-                            record[f"Spring Plank Bogie {bn} N{nomor}"] = hasil
+                            sisi_bogie, sisi = match_sisi.groups()
+                            if bn == sisi_bogie:
+                                record[f"Spring plank B{bn} {sisi}"] = hasil
                         continue
 
                     # Back to Back memiliki key khusus, tidak mengandung _B.
@@ -1049,7 +1052,7 @@ elif page == "Input Perawatan":
                         match = re.fullmatch(r"BOGIE\s*(1|2)\s*([AB])", posisi)
                         if match:
                             bn, sisi = match.groups()
-                            record[f"Back to Back Bogie {bn} {sisi}"] = hasil
+                            record[f"Back to Back B{bn} {sisi}"] = hasil
                         continue
 
                     # Tinggi Frame dan Axle Box: nama key berakhiran _B1 atau _B2.
@@ -1089,10 +1092,13 @@ elif page == "Input Perawatan":
                     append_record(ws_bulan, record, header_bulan)
                     # --- AKHIR SHEET PERBULAN ---
                     log_activity(log_ws, record_id, "INPUT", user_label, record["Nomor Sarana"], f"Program {program} / {status}")
+                    load_all_records.clear()
                 st.success(f"Data berhasil disimpan. Nomor referensi: {record_id}")
                 st.rerun()
             except Exception as exc:
                 st.error(f"Penyimpanan belum berhasil: {exc}")
+                if "429" in str(exc) or "Quota exceeded" in str(exc):
+                    st.warning("Google Sheets membatasi jumlah permintaan baca per menit. Tunggu 1–2 menit sebelum mencoba lagi. Aplikasi kini menyimpan cache pembacaan riwayat selama 20 detik agar permintaan baca berulang berkurang.")
                 st.warning("Jika foto sudah terunggah tetapi penyimpanan baris gagal, periksa folder Google Drive agar tidak ada file foto yatim.")
 
 # --------------------------- EDIT & APPROVAL ---------------------------
@@ -1154,6 +1160,7 @@ elif page == "Edit & Persetujuan":
                                 try:
                                     update_record_by_id(target_ws, selected_id, updated_record, target_ws.row_values(1))
                                     log_activity(log_ws, selected_id, "EDIT", user_label, clean_text(updated_record.get("Nomor Sarana")), "Perubahan data sebelum persetujuan")
+                                    load_all_records.clear()
                                     st.success("Perubahan berhasil disimpan.")
                                     st.rerun()
                                 except Exception as exc:
@@ -1177,6 +1184,7 @@ elif page == "Edit & Persetujuan":
                                 try:
                                     update_record_by_id(target_ws, selected_id, approved_record, target_ws.row_values(1))
                                     log_activity(log_ws, selected_id, "APPROVE", user_label, clean_text(approved_record.get("Nomor Sarana")), "Data disetujui dan dikunci")
+                                    load_all_records.clear()
                                     st.success("Data berhasil disetujui. Menu edit untuk catatan ini telah dinonaktifkan.")
                                     st.rerun()
                                 except Exception as exc:
@@ -1285,7 +1293,7 @@ elif page == "Riwayat Perawatan":
                                 st.write(f"{component} — Bogie {bn}")
                                 st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
                         for bn in (1, 2):
-                            vals = [{"Nomor": f"Nomor {n}", "Hasil Ukur": row.get(f"Spring Plank Bogie {bn} N{n}", "")} for n in (1, 2)]
+                            vals = [{"Posisi": f"Bogie {bn} {sisi}", "Hasil Ukur": row.get(f"Spring plank B{bn} {sisi}", "")} for sisi in ("A", "B")]
                             st.write(f"Spring Plank — Bogie {bn}")
                             st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
                         program_row = str(row.get("Program Pemeliharaan", "")).strip().upper()
@@ -1294,7 +1302,7 @@ elif page == "Riwayat Perawatan":
                                 vals = [
                                     {
                                         "Posisi": f"Bogie {bn} {sisi}",
-                                        "Hasil Ukur": row.get(f"Back to Back Bogie {bn} {sisi}", ""),
+                                        "Hasil Ukur": row.get(f"Back to Back B{bn} {sisi}", ""),
                                     }
                                     for sisi in ("A", "B")
                                 ]
