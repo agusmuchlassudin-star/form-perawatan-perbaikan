@@ -1035,8 +1035,8 @@ elif page == "Input Perawatan":
 
                     # Spring Plank: Spring_Plank_B1 / Spring_Plank_B2
                     if key.startswith("Spring_Plank_B"):
-                        match_bogie = re.search(r"_B(\\d+)$", key)
-                        match_nomor = re.search(r"(\\d+)$", str(row.get("Nomor", "")))
+                        match_bogie = re.search(r"_B(\d+)$", key)
+                        match_nomor = re.search(r"(\d+)$", str(row.get("Nomor", "")))
                         if match_bogie and match_nomor:
                             bn = match_bogie.group(1)
                             nomor = match_nomor.group(1)
@@ -1046,21 +1046,21 @@ elif page == "Input Perawatan":
                     # Back to Back memiliki key khusus, tidak mengandung _B.
                     if key == "Back to Back":
                         posisi = clean_text(row.get("Posisi", "")).upper()
-                        match = re.fullmatch(r"BOGIE\\s*(1|2)\\s*([AB])", posisi)
+                        match = re.fullmatch(r"BOGIE\s*(1|2)\s*([AB])", posisi)
                         if match:
                             bn, sisi = match.groups()
                             record[f"Back to Back Bogie {bn} {sisi}"] = hasil
                         continue
 
                     # Tinggi Frame dan Axle Box: nama key berakhiran _B1 atau _B2.
-                    match_bogie = re.search(r"_B(\\d+)$", key)
+                    match_bogie = re.search(r"_B(\d+)$", key)
                     if not match_bogie:
                         # Abaikan key yang tidak dikenal agar tidak memicu ValueError.
                         continue
 
                     component = key[:match_bogie.start()].replace("_", " ").strip()
                     bn = match_bogie.group(1)
-                    match_roda = re.search(r"(\\d+)$", str(row.get("Posisi", "")))
+                    match_roda = re.search(r"(\d+)$", str(row.get("Posisi", "")))
                     if match_roda:
                         roda = match_roda.group(1)
                         record[f"{component} B{bn} R{roda}"] = hasil
@@ -1285,9 +1285,21 @@ elif page == "Riwayat Perawatan":
                                 st.write(f"{component} — Bogie {bn}")
                                 st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
                         for bn in (1, 2):
-                            vals = [{"Nomor": f"Nomor {n}", "Hasil Ukur": row.get(f"Spring Plank B{bn} N{n}", "")} for n in (1, 2)]
+                            vals = [{"Nomor": f"Nomor {n}", "Hasil Ukur": row.get(f"Spring Plank Bogie {bn} N{n}", "")} for n in (1, 2)]
                             st.write(f"Spring Plank — Bogie {bn}")
                             st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
+                        program_row = str(row.get("Program Pemeliharaan", "")).strip().upper()
+                        if program_row in ["P3", "P6", "P12"]:
+                            for bn in (1, 2):
+                                vals = [
+                                    {
+                                        "Posisi": f"Bogie {bn} {sisi}",
+                                        "Hasil Ukur": row.get(f"Back to Back Bogie {bn} {sisi}", ""),
+                                    }
+                                    for sisi in ("A", "B")
+                                ]
+                                st.write(f"Back to Back — Bogie {bn}")
+                                st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
