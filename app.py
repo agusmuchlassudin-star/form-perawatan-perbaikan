@@ -1310,12 +1310,12 @@ elif page == "Edit & Persetujuan":
                     tanggal_normal = fmt_date(tanggal_asli)
                     
                     selected_lookup["tanggal perawatan"] = tanggal_normal
-                                        # Ambil tanggal dari berbagai kemungkinan nama header lama.
-                                        tanggal_edit = (
-                                            selected_lookup.get("tanggal perawatan")
-                                            or selected_lookup.get("tanggal pemeriksaan")
-                                            or ""
-                                        )
+                    # Ambil tanggal dari berbagai kemungkinan nama header lama.
+                    tanggal_edit = (
+                        selected_lookup.get("tanggal perawatan")
+                        or selected_lookup.get("tanggal pemeriksaan")
+                        or ""
+                    )
 
                     selected_lookup["tanggal perawatan"] = tanggal_edit
                     # Pastikan kolom tanggal dan pengukuran khusus selalu tersedia.
