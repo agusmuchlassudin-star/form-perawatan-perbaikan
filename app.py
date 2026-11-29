@@ -548,8 +548,6 @@ def merge_legacy_measurement_columns(dataframe):
             "Tanggal Perawatan",
         ],
         "Back to Back B1 A": [
-            "Back to Back Bogie 1 A",
-            "Back to Back B1 A",
         ],
         "Back to Back B1 B": [
             "Back to Back Bogie 1 B",
