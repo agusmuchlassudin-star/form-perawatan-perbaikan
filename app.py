@@ -532,31 +532,87 @@ def get_month_sheet(sh, tanggal_obj):
     return ws_m, _nama
 
 
+
 def merge_legacy_measurement_columns(dataframe):
-    """Salin nilai dari nama kolom lama ke kolom kanonis jika kolom kanonis kosong."""
+    """Normalisasi nama kolom lama dan baru tanpa menghilangkan nilai."""
     dataframe = dataframe.copy()
-    lookup = {str(c).strip().casefold(): c for c in dataframe.columns}
-    aliases = {
-        "Back to Back B1 A": ["Back to Back Bogie 1 A"],
-        "Back to Back B1 B": ["Back to Back Bogie 1 B"],
-        "Back to Back B2 A": ["Back to Back Bogie 2 A"],
-        "Back to Back B2 B": ["Back to Back Bogie 2 B"],
-        "Spring plank B1 A": ["Spring Plank Bogie 1 A"],
-        "Spring plank B1 B": ["Spring Plank Bogie 1 B"],
-        "Spring plank B2 A": ["Spring Plank Bogie 2 A"],
-        "Spring plank B2 B": ["Spring Plank Bogie 2 B"],
+
+    lookup = {
+        str(c).strip().casefold(): c
+        for c in dataframe.columns
     }
+
+    aliases = {
+        "Tanggal perawatan": [
+            "Tanggal Pemeriksaan",
+            "Tanggal Perawatan",
+        ],
+        "Back to Back B1 A": [
+            "Back to Back Bogie 1 A",
+            "Back to Back B1 A",
+        ],
+        "Back to Back B1 B": [
+            "Back to Back Bogie 1 B",
+            "Back to Back B1 B",
+        ],
+        "Back to Back B2 A": [
+            "Back to Back Bogie 2 A",
+            "Back to Back B2 A",
+        ],
+        "Back to Back B2 B": [
+            "Back to Back Bogie 2 B",
+            "Back to Back B2 B",
+        ],
+        "Spring plank B1 A": [
+            "Spring Plank Bogie 1 A",
+            "Spring Plank B1 A",
+            "Spring plank Bogie 1 A",
+            "Spring plank Bogie 1 N1",
+        ],
+        "Spring plank B1 B": [
+            "Spring Plank Bogie 1 B",
+            "Spring Plank B1 B",
+            "Spring plank Bogie 1 B",
+            "Spring plank Bogie 1 N2",
+        ],
+        "Spring plank B2 A": [
+            "Spring Plank Bogie 2 A",
+            "Spring Plank B2 A",
+            "Spring plank Bogie 2 A",
+            "Spring plank Bogie 2 N1",
+        ],
+        "Spring plank B2 B": [
+            "Spring Plank Bogie 2 B",
+            "Spring Plank B2 B",
+            "Spring plank Bogie 2 B",
+            "Spring plank Bogie 2 N2",
+        ],
+    }
+
     for target, old_names in aliases.items():
         if target not in dataframe.columns:
             dataframe[target] = ""
+
         for old_name in old_names:
             source = lookup.get(old_name.strip().casefold())
-            if source is not None:
-                target_values = dataframe[target].fillna("").astype(str).str.strip()
-                source_values = dataframe[source].fillna("").astype(str)
-                empty_mask = target_values.eq("")
-                dataframe.loc[empty_mask, target] = source_values.loc[empty_mask]
+
+            if source is None or source == target:
+                continue
+
+            target_values = (
+                dataframe[target].fillna("").astype(str).str.strip()
+            )
+            source_values = (
+                dataframe[source].fillna("").astype(str).str.strip()
+            )
+
+            empty_mask = target_values.eq("")
+            dataframe.loc[empty_mask, target] = (
+                source_values.loc[empty_mask]
+            )
+
     return dataframe
+
 
 @st.cache_data(ttl=20, show_spinner=False)
 def load_all_records(_sh, _ws_utama):
@@ -586,8 +642,18 @@ def load_all_records(_sh, _ws_utama):
         if col not in df_all.columns:
             source_col = existing_lookup.get(str(col).strip().casefold())
             df_all[col] = df_all[source_col] if source_col is not None else ""
-    # Buang duplikat ID kalo ada di 2 sheet
-    df_all = df_all.drop_duplicates(subset=["ID"], keep="first")
+    # Gabungkan data duplikat berdasarkan ID.
+    # Nilai yang sudah terisi tidak boleh tertimpa nilai kosong.
+    df_all = df_all.groupby(
+        "ID",
+        sort=False,
+        as_index=False
+    ).agg(
+        lambda values: next(
+            (v for v in values if str(v).strip()),
+            ""
+        )
+    )
     df_all["Status Approval"] = df_all["Status Approval"].replace("", "Belum Approve")
     return df_all
 
@@ -1208,6 +1274,31 @@ elif page == "Edit & Persetujuan":
                         str(k).strip().casefold(): v
                         for k, v in selected_record.items()
                     }
+
+                    # Ambil tanggal dari berbagai kemungkinan nama header lama.
+                    tanggal_edit = (
+                        selected_lookup.get("tanggal perawatan")
+                        or selected_lookup.get("tanggal pemeriksaan")
+                        or ""
+                    )
+
+                    selected_lookup["tanggal perawatan"] = tanggal_edit
+                    # Pastikan kolom tanggal dan pengukuran khusus selalu tersedia.
+                    kolom_wajib_edit = [
+                        "Tanggal perawatan",
+                        "Back to Back B1 A",
+                        "Back to Back B1 B",
+                        "Back to Back B2 A",
+                        "Back to Back B2 B",
+                        "Spring plank B1 A",
+                        "Spring plank B1 B",
+                        "Spring plank B2 A",
+                        "Spring plank B2 B",
+                    ]
+
+                    for kolom in kolom_wajib_edit:
+                        if kolom not in edit_columns:
+                            edit_columns.append(kolom)
                     edit_frame = pd.DataFrame([{
                         h: selected_lookup.get(str(h).strip().casefold(), "")
                         for h in edit_columns
@@ -1304,6 +1395,14 @@ elif page == "Riwayat Perawatan":
         # Spreadsheet lama bisa memiliki susunan/nama header yang berbeda;
         # kolom yang belum ada diisi kosong agar tidak memicu KeyError.
         required_detail_columns = [
+            "Back to Back B1 A",
+            "Back to Back B1 B",
+            "Back to Back B2 A",
+            "Back to Back B2 B",
+            "Spring plank B1 A",
+            "Spring plank B1 B",
+            "Spring plank B2 A",
+            "Spring plank B2 B",
             "ID", "Tanggal Perawatan", "Program Pemeliharaan", "Status SO/TSO",
             "Jenis Sarana", "Depo/Lokasi", "P24/P48 Terakhir", "Nomor Bogie 1",
             "Nomor Bogie 2", "Kondisi Sebelum", "Tindakan Perawatan", "Kondisi Sesudah",
@@ -1387,12 +1486,21 @@ elif page == "Riwayat Perawatan":
 
                         for bn in (1, 2):
                             vals = [
-                                {"Posisi": f"Bogie {bn} {sisi}",
-                                 "Hasil Ukur": row.get(f"Spring plank B{bn} {sisi}", "")}
+                                {
+                                    "Posisi": f"Bogie {bn} {sisi}",
+                                    "Hasil Ukur": row.get(
+                                         f"Spring plank B{bn} {sisi}", ""
+                                    )
+                                }
                                 for sisi in ("A", "B")
                             ]
+                            
                             st.write(f"Spring Plank — Bogie {bn}")
-                            st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
+                            st.dataframe(
+                                pd.DataFrame(vals),
+                                use_container_width=True,
+                                hide_index=True
+                            )
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
