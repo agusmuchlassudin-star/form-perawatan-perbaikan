@@ -1293,6 +1293,37 @@ elif page == "Edit & Persetujuan":
                         "Spring plank B2 A",
                         "Spring plank B2 B",
                     ]
+                    
+                    # Hapus kolom duplikat / kolom lama yang tidak digunakan
+                    kolom_duplikat_edit = {
+                        "Back to Back B1 R1",
+                        "Back to Back B1 R2",
+                        "Back to Back B1 R3",
+                        "Back to Back B1 R4",
+                        "Back to Back B2 R1",
+                        "Back to Back B2 R2",
+                        "Back to Back B2 R3",
+                        "Back to Back B2 R4",
+
+                        "Spring Plank Bogie 1 N1",
+                        "Spring Plank Bogie 1 N2",
+                        "Spring Plank Bogie 2 N1",
+                        "Spring Plank Bogie 2 N2",
+
+                        "Back to Back Bogie 1 A",
+                        "Back to Back Bogie 1 B",
+                        "Back to Back Bogie 2 A",
+                        "Back to Back Bogie 2 B",
+                    }
+
+                    edit_columns = [
+                        h for h in edit_columns
+                        if h.strip().casefold() not in {
+                            kolom.casefold()
+                                for kolom in kolom_duplikat_edit
+                        }
+                    ]
+
 
                     for kolom in kolom_wajib_edit:
                         if kolom not in edit_columns:
