@@ -645,34 +645,46 @@ def append_record(ws, record, sheet_headers):
 def log_activity(log_ws, record_id, activity, user, nomor, note=""):
     log_ws.append_row([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), record_id, activity, user, nomor, note], value_input_option="RAW")
 
-def update_record_by_id(ws, record_id, record, sheet_headers):
-    """Perbarui satu baris berdasarkan ID tanpa menggeser kolom atau menghapus kolom tambahan."""
+def update_record_by_id(ws, record_id, record, sheet_headers=None):
+    """Perbarui satu baris berdasarkan ID; tambahkan kolom baru bila belum ada."""
     values = ws.get_all_values()
     if not values:
         raise ValueError("Spreadsheet belum memiliki data.")
-    headers = values[0]
-    if "ID" not in headers:
+    headers = list(values[0])
+    header_lookup = {str(h).strip().casefold(): i for i, h in enumerate(headers)}
+    if "id" not in header_lookup:
         raise ValueError("Kolom ID tidak ditemukan pada Google Sheet.")
-    id_col = headers.index("ID")
+
+    # Pastikan semua kolom yang dikirim dari form Edit tersedia di tab yang sedang diedit.
+    # Ini penting karena tab bulanan lama mungkin belum memiliki kolom Spring plank / Back to Back.
+    record_lookup = {str(k).strip().casefold(): v for k, v in record.items()}
+    missing_headers = [
+        str(k).strip() for k in record.keys()
+        if str(k).strip() and str(k).strip().casefold() not in header_lookup
+    ]
+    if missing_headers:
+        headers.extend(missing_headers)
+        from gspread.utils import rowcol_to_a1
+        last_col = rowcol_to_a1(1, len(headers))
+        ws.update(range_name=f"A1:{last_col}", values=[headers], value_input_option="RAW")
+        header_lookup = {str(h).strip().casefold(): i for i, h in enumerate(headers)}
+
+    id_col = header_lookup["id"]
     row_number = None
     for idx, row in enumerate(values[1:], start=2):
-        if len(row) > id_col and row[id_col] == record_id:
+        if len(row) > id_col and str(row[id_col]).strip() == str(record_id).strip():
             row_number = idx
             break
     if row_number is None:
         raise ValueError("Data tidak ditemukan. Muat ulang halaman dan coba lagi.")
+
     old_row = values[row_number - 1]
     updated = [old_row[i] if i < len(old_row) else "" for i in range(len(headers))]
-    # Data editor dapat mengirim nama kolom dengan kapitalisasi berbeda.
-    # Cocokkan tanpa membedakan huruf besar/kecil agar kolom ukur tidak terlewat.
-    record_lookup = {
-        str(key).strip().casefold(): value
-        for key, value in record.items()
-    }
-    for i, header in enumerate(headers):
-        lookup_key = str(header).strip().casefold()
-        if lookup_key in record_lookup:
-            updated[i] = record_lookup[lookup_key]
+    for key, value in record_lookup.items():
+        col_index = header_lookup.get(key)
+        if col_index is not None:
+            updated[col_index] = value
+
     from gspread.utils import rowcol_to_a1
     end_cell = rowcol_to_a1(row_number, len(headers))
     ws.update(range_name=f"A{row_number}:{end_cell}", values=[updated], value_input_option="RAW")
@@ -1177,7 +1189,21 @@ elif page == "Edit & Persetujuan":
                     st.info("Menu edit otomatis dinonaktifkan karena data sudah disetujui.")
                 else:
                     st.warning("Data masih dapat diperbaiki. Pastikan seluruh hasil pemeriksaan sudah benar sebelum disetujui.")
-                    edit_columns = [h for h in actual_headers if h not in ("Mulai Dinas", "Komponen")]
+                    # Gunakan header tab milik catatan terpilih, bukan hanya header tab utama.
+                    # Tambahkan kolom ukur khusus agar tetap dapat diedit pada tab bulanan versi lama.
+                    edit_ws = find_record_worksheet(sh, selected_id)
+                    worksheet_headers = edit_ws.row_values(1) if edit_ws is not None else list(actual_headers)
+                    edit_columns = list(dict.fromkeys(
+                        [h for h in worksheet_headers if h not in ("Mulai Dinas", "Komponen")]
+                        + [h for h in HEADERS if h in (
+                            "Tinggi frame B1 R1", "Tinggi frame B1 R2", "Tinggi frame B1 R3", "Tinggi frame B1 R4",
+                            "Tinggi frame B2 R1", "Tinggi frame B2 R2", "Tinggi frame B2 R3", "Tinggi frame B2 R4",
+                            "Axle Box B1 R1", "Axle Box B1 R2", "Axle Box B1 R3", "Axle Box B1 R4",
+                            "Axle Box B2 R1", "Axle Box B2 R2", "Axle Box B2 R3", "Axle Box B2 R4",
+                            "Spring plank B1 A", "Spring plank B1 B", "Spring plank B2 A", "Spring plank B2 B",
+                            "Back to Back B1 A", "Back to Back B1 B", "Back to Back B2 A", "Back to Back B2 B"
+                        )]
+                    ))
                     selected_lookup = {
                         str(k).strip().casefold(): v
                         for k, v in selected_record.items()
