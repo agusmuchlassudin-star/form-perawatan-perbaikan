@@ -541,7 +541,7 @@ def load_all_records(_sh, _ws_utama):
             if s.title in [LOG_SHEET_NAME]:
                 continue
             try:
-                rows = s.get_all_records()
+                rows = s.get_all_records(numericise_ignore=["all"])
                 for r in rows:
                     if str(r.get("ID","")).strip():
                         all_rows.append(r)
@@ -591,7 +591,7 @@ def find_record_worksheet(sh, record_id):
     return None
 
 def load_records(ws):
-    rows = ws.get_all_records()
+    rows = ws.get_all_records(numericise_ignore=["all"])
     if not rows:
         return pd.DataFrame(columns=HEADERS)
     df = pd.DataFrame(rows).fillna("").astype(str)
@@ -1213,7 +1213,7 @@ elif page == "Riwayat Perawatan":
     if type_filter != "Semua":
         result = result[result["Jenis Sarana"].astype(str).str.upper() == type_filter.upper()]
     if number_filter.strip():
-        result = result[result["Nomor Sarana"].astype(str).str.contains(number_filter.strip(), case=False, na=False)]
+        result = result[result["Nomor Sarana"].astype(str).str.contains(number_filter.strip().upper(), case=False, na=False)]
     if status_filter != "Semua":
         result = result[result["Status SO/TSO"].astype(str) == status_filter]
     if program_filter:
