@@ -7,6 +7,7 @@ import re
 import hmac
 import json
 import gspread
+from zoneinfo import ZoneInfo
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -17,6 +18,15 @@ from googleapiclient.http import MediaIoBaseUpload
 st.set_page_config(page_title="Sistem Data Perawatan Sarana", page_icon="🚆", layout="wide", initial_sidebar_state="expanded")
 
 # --------------------------- KONFIGURASI ---------------------------
+# Zona waktu aplikasi Indonesia
+WIB = ZoneInfo("Asia/Jakarta")
+
+def waktu_wib():
+    return datetime.now(WIB)
+
+def format_waktu_wib():
+    return waktu_wib().strftime("%Y-%m-%d %H:%M:%S")
+
 SHEET_NAME = "Data Perawatan"
 LOG_SHEET_NAME = "Log Aktivitas"
 SCOPES = [
@@ -707,7 +717,17 @@ def append_record(ws, record, sheet_headers):
     ws.append_row([_low.get(str(h).lower(), "") for h in sheet_headers], value_input_option="RAW")
 
 def log_activity(log_ws, record_id, activity, user, nomor, note=""):
-    log_ws.append_row([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), record_id, activity, user, nomor, note], value_input_option="RAW")
+    log_ws.append_row(
+        [
+            format_waktu_wib(),
+            record_id,
+            activity,
+            user,
+            nomor,
+            note
+        ],
+        value_input_option="RAW"
+    )
 
 def update_record_by_id(ws, record_id, record, sheet_headers=None):
     """Perbarui satu baris berdasarkan ID; tambahkan kolom baru bila belum ada."""
@@ -1133,7 +1153,7 @@ elif page == "Input Perawatan":
                     "Jenis Pekerjaan":clean_text(pekerjaan), "Kondisi Sebelum":clean_text(sebelum),
                     "Tindakan Perawatan":clean_text(tindakan), "Kondisi Sesudah":clean_text(sesudah),
                     "Lain-lain":clean_text(lainnya), "Status":status,
-                    "Keterangan":clean_text(keterangan), "Waktu Input":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "Keterangan":clean_text(keterangan), "Waktu Input":format_waktu_wib(),
                     "Dibuat Oleh":user_label, "Status Approval":"Belum Approve", "Disetujui Oleh":"", "Waktu Approval":""
             })
             for idx, (nama, nip) in enumerate(petugas_data, start=1):
@@ -1268,17 +1288,34 @@ elif page == "Edit & Persetujuan":
                             "Back to Back B1 A", "Back to Back B1 B", "Back to Back B2 A", "Back to Back B2 B"
                         )]
                     ))
-                    selected_lookup = {
-                        str(k).strip().casefold(): v
-                        for k, v in selected_record.items()
-                    }
+                    # Ambil nilai kolom berdasarkan nama tanpa membedakan kapitalisasi.
+                    # Jika ada kolom ganda, prioritaskan nilai yang tidak kosong.
+                    selected_lookup = {}
 
-                    # Ambil tanggal dari berbagai kemungkinan nama header lama.
-                    tanggal_edit = (
-                        selected_lookup.get("tanggal perawatan")
-                        or selected_lookup.get("tanggal pemeriksaan")
-                        or ""
+                    for k, v in selected_record.items():
+                        key = str(k).strip().casefold()
+                    
+                        if key not in selected_lookup or not clean_text(selected_lookup[key]):
+                            if clean_text(v):
+                                selected_lookup[key] = v
+                            elif key not in selected_lookup:
+                                selected_lookup[key] = v
+                    
+                    # Normalisasi tanggal pemeriksaan
+                    tanggal_asli = (
+                        selected_lookup.get("tanggal perawatan", "")
+                        or selected_lookup.get("tanggal pemeriksaan", "")
                     )
+                    
+                    tanggal_normal = fmt_date(tanggal_asli)
+                    
+                    selected_lookup["tanggal perawatan"] = tanggal_normal
+                                        # Ambil tanggal dari berbagai kemungkinan nama header lama.
+                                        tanggal_edit = (
+                                            selected_lookup.get("tanggal perawatan")
+                                            or selected_lookup.get("tanggal pemeriksaan")
+                                            or ""
+                                        )
 
                     selected_lookup["tanggal perawatan"] = tanggal_edit
                     # Pastikan kolom tanggal dan pengukuran khusus selalu tersedia.
@@ -1324,7 +1361,9 @@ elif page == "Edit & Persetujuan":
                         }
                     ]
 
-
+                    if "Tanggal perawatan" not in edit_columns:
+                        edit_columns.insert(0, "Tanggal perawatan")
+                        
                     for kolom in kolom_wajib_edit:
                         if kolom not in edit_columns:
                             edit_columns.append(kolom)
@@ -1377,7 +1416,7 @@ elif page == "Edit & Persetujuan":
                                 st.error("Data ini sudah disetujui sebelumnya.")
                             else:
                                 approved_record = current.iloc[0].to_dict()
-                                approved_record.update({"Status Approval":"Disetujui", "Disetujui Oleh":user_label, "Waktu Approval":datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+                                approved_record.update({"Status Approval":"Disetujui", "Disetujui Oleh":user_label, "Waktu Approval":format_waktu_wib()})
                                 try:
                                     update_record_by_id(target_ws, selected_id, approved_record, target_ws.row_values(1))
                                     log_activity(log_ws, selected_id, "APPROVE", user_label, clean_text(approved_record.get("Nomor Sarana")), "Data disetujui dan dikunci")
