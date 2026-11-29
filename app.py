@@ -531,6 +531,33 @@ def get_month_sheet(sh, tanggal_obj):
         ws_m.update(range_name="A1", values=[HEADERS])
     return ws_m, _nama
 
+
+def merge_legacy_measurement_columns(dataframe):
+    """Salin nilai dari nama kolom lama ke kolom kanonis jika kolom kanonis kosong."""
+    dataframe = dataframe.copy()
+    lookup = {str(c).strip().casefold(): c for c in dataframe.columns}
+    aliases = {
+        "Back to Back B1 A": ["Back to Back Bogie 1 A"],
+        "Back to Back B1 B": ["Back to Back Bogie 1 B"],
+        "Back to Back B2 A": ["Back to Back Bogie 2 A"],
+        "Back to Back B2 B": ["Back to Back Bogie 2 B"],
+        "Spring plank B1 A": ["Spring Plank Bogie 1 A"],
+        "Spring plank B1 B": ["Spring Plank Bogie 1 B"],
+        "Spring plank B2 A": ["Spring Plank Bogie 2 A"],
+        "Spring plank B2 B": ["Spring Plank Bogie 2 B"],
+    }
+    for target, old_names in aliases.items():
+        if target not in dataframe.columns:
+            dataframe[target] = ""
+        for old_name in old_names:
+            source = lookup.get(old_name.strip().casefold())
+            if source is not None:
+                target_values = dataframe[target].fillna("").astype(str).str.strip()
+                source_values = dataframe[source].fillna("").astype(str)
+                empty_mask = target_values.eq("")
+                dataframe.loc[empty_mask, target] = source_values.loc[empty_mask]
+    return dataframe
+
 @st.cache_data(ttl=20, show_spinner=False)
 def load_all_records(_sh, _ws_utama):
     # Gabungin semua sheet perbulan + sheet utama, biar Dashboard / Riwayat / Laporan tetep kebaca
@@ -552,9 +579,13 @@ def load_all_records(_sh, _ws_utama):
     if not all_rows:
         return pd.DataFrame(columns=HEADERS)
     df_all = pd.DataFrame(all_rows).fillna("").astype(str)
+    df_all = merge_legacy_measurement_columns(df_all)
+    # Pertahankan data lama walaupun kapitalisasi header berbeda.
+    existing_lookup = {str(c).strip().casefold(): c for c in df_all.columns}
     for col in HEADERS:
         if col not in df_all.columns:
-            df_all[col] = ""
+            source_col = existing_lookup.get(str(col).strip().casefold())
+            df_all[col] = df_all[source_col] if source_col is not None else ""
     # Buang duplikat ID kalo ada di 2 sheet
     df_all = df_all.drop_duplicates(subset=["ID"], keep="first")
     df_all["Status Approval"] = df_all["Status Approval"].replace("", "Belum Approve")
@@ -595,9 +626,13 @@ def load_records(ws):
     if not rows:
         return pd.DataFrame(columns=HEADERS)
     df = pd.DataFrame(rows).fillna("").astype(str)
+    df = merge_legacy_measurement_columns(df)
+    # Pertahankan data lama walaupun kapitalisasi header berbeda.
+    existing_lookup = {str(c).strip().casefold(): c for c in df.columns}
     for col in HEADERS:
         if col not in df.columns:
-            df[col] = ""
+            source_col = existing_lookup.get(str(col).strip().casefold())
+            df[col] = df[source_col] if source_col is not None else ""
     # Catatan lama otomatis masuk status belum disetujui.
     df["Status Approval"] = df["Status Approval"].replace("", "Belum Approve")
     return df
@@ -628,9 +663,16 @@ def update_record_by_id(ws, record_id, record, sheet_headers):
         raise ValueError("Data tidak ditemukan. Muat ulang halaman dan coba lagi.")
     old_row = values[row_number - 1]
     updated = [old_row[i] if i < len(old_row) else "" for i in range(len(headers))]
+    # Data editor dapat mengirim nama kolom dengan kapitalisasi berbeda.
+    # Cocokkan tanpa membedakan huruf besar/kecil agar kolom ukur tidak terlewat.
+    record_lookup = {
+        str(key).strip().casefold(): value
+        for key, value in record.items()
+    }
     for i, header in enumerate(headers):
-        if header in record:
-            updated[i] = record[header]
+        lookup_key = str(header).strip().casefold()
+        if lookup_key in record_lookup:
+            updated[i] = record_lookup[lookup_key]
     from gspread.utils import rowcol_to_a1
     end_cell = rowcol_to_a1(row_number, len(headers))
     ws.update(range_name=f"A{row_number}:{end_cell}", values=[updated], value_input_option="RAW")
@@ -1039,7 +1081,7 @@ elif page == "Input Perawatan":
                         match_bogie = re.search(r"_B(\d+)$", key)
                         match_nomor = re.search(r"(\d+)$", str(row.get("Nomor", "")))
                         posisi = clean_text(row.get("Posisi", "")).upper()
-                        match_sisi = re.search(r"BOGIE\\s*(1|2)\\s*([AB])", posisi)
+                        match_sisi = re.search(r"BOGIE\s*(1|2)\s*([AB])", posisi)
                         if match_bogie and match_sisi:
                             bn = match_bogie.group(1)
                             sisi_bogie, sisi = match_sisi.groups()
@@ -1136,7 +1178,14 @@ elif page == "Edit & Persetujuan":
                 else:
                     st.warning("Data masih dapat diperbaiki. Pastikan seluruh hasil pemeriksaan sudah benar sebelum disetujui.")
                     edit_columns = [h for h in actual_headers if h not in ("Mulai Dinas", "Komponen")]
-                    edit_frame = pd.DataFrame([{h: selected_record.get(h, "") for h in edit_columns}])
+                    selected_lookup = {
+                        str(k).strip().casefold(): v
+                        for k, v in selected_record.items()
+                    }
+                    edit_frame = pd.DataFrame([{
+                        h: selected_lookup.get(str(h).strip().casefold(), "")
+                        for h in edit_columns
+                    }])
                     protected = [c for c in ["ID", "Waktu Input", "Dibuat Oleh", "Status Approval", "Disetujui Oleh", "Waktu Approval"] if c in edit_frame.columns]
                     with st.form(f"edit_record_{selected_id}"):
                         edited_frame = st.data_editor(
@@ -1289,44 +1338,35 @@ elif page == "Riwayat Perawatan":
                         st.write(f"Petugas 3: {row.get('Nama Petugas 3', '')} | NIPP: {row.get('NIPP 3', '')}")
                     if str(row["Jenis Sarana"]).upper() == "B":
                         st.markdown("**Pengukuran khusus Sarana B**")
+                        # Back to Back ditampilkan satu kali saja dan membaca header database yang benar.
                         st.markdown("**Pengukuran Back to Back**")
                         for bn in (1, 2):
                             vals = [
-                                {
-                                    "Posisi": sisi,
-                                    "Hasil Ukur": row.get(
-                                        f"Back to Back Bogie {bn} {sisi}", ""
-                                    )
-                                }
+                                {"Posisi": f"Bogie {bn} {sisi}",
+                                 "Hasil Ukur": row.get(f"Back to Back B{bn} {sisi}", "")}
                                 for sisi in ("A", "B")
                             ]
                             st.write(f"Back to Back — Bogie {bn}")
-                            st.dataframe(
-                                pd.DataFrame(vals),
-                                use_container_width=True,
-                                hide_index=True
-                            )
-                        for component in ("Tinggi Frame", "Axle Box"):
-                            for bn in (1, 2):
-                                vals = [{"Posisi": f"Roda {rn}", "Hasil Ukur": row.get(f"{component} B{bn} R{rn}", "")} for rn in range(1, 5)]
-                                st.write(f"{component} — Bogie {bn}")
-                                st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
-                        for bn in (1, 2):
-                            vals = [{"Posisi": f"Bogie {bn} {sisi}", "Hasil Ukur": row.get(f"Spring plank B{bn} {sisi}", "")} for sisi in ("A", "B")]
-                            st.write(f"Spring Plank — Bogie {bn}")
                             st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
-                        program_row = str(row.get("Program Pemeliharaan", "")).strip().upper()
-                        if program_row in ["P3", "P6", "P12"]:
+
+                        for component, header_component in (("Tinggi Frame", "Tinggi frame"), ("Axle Box", "Axle Box")):
                             for bn in (1, 2):
                                 vals = [
-                                    {
-                                        "Posisi": f"Bogie {bn} {sisi}",
-                                        "Hasil Ukur": row.get(f"Back to Back B{bn} {sisi}", ""),
-                                    }
-                                    for sisi in ("A", "B")
+                                    {"Posisi": f"Roda {rn}",
+                                     "Hasil Ukur": row.get(f"{header_component} B{bn} R{rn}", "")}
+                                    for rn in range(1, 5)
                                 ]
-                                st.write(f"Back to Back — Bogie {bn}")
+                                st.write(f"{component} — Bogie {bn}")
                                 st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
+
+                        for bn in (1, 2):
+                            vals = [
+                                {"Posisi": f"Bogie {bn} {sisi}",
+                                 "Hasil Ukur": row.get(f"Spring plank B{bn} {sisi}", "")}
+                                for sisi in ("A", "B")
+                            ]
+                            st.write(f"Spring Plank — Bogie {bn}")
+                            st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
