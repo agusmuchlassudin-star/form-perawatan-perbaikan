@@ -1036,7 +1036,8 @@ elif page == "Input Perawatan":
 
                     # Spring Plank: simpan sesuai header spreadsheet "Spring plank B{bn} {sisi}".
                     if key.startswith("Spring_Plank_B"):
-                        match_bogie = re.search(r"_B(\\d+)$", key)
+                        match_bogie = re.search(r"_B(\d+)$", key)
+                        match_nomor = re.search(r"(\d+)$", str(row.get("Nomor", "")))
                         posisi = clean_text(row.get("Posisi", "")).upper()
                         match_sisi = re.search(r"BOGIE\\s*(1|2)\\s*([AB])", posisi)
                         if match_bogie and match_sisi:
@@ -1057,6 +1058,7 @@ elif page == "Input Perawatan":
 
                     # Tinggi Frame dan Axle Box: nama key berakhiran _B1 atau _B2.
                     match_bogie = re.search(r"_B(\d+)$", key)
+                    match_roda = re.search(r"(\d+)$", str(row.get("Posisi", "")))
                     if not match_bogie:
                         # Abaikan key yang tidak dikenal agar tidak memicu ValueError.
                         continue
@@ -1287,6 +1289,23 @@ elif page == "Riwayat Perawatan":
                         st.write(f"Petugas 3: {row.get('Nama Petugas 3', '')} | NIPP: {row.get('NIPP 3', '')}")
                     if str(row["Jenis Sarana"]).upper() == "B":
                         st.markdown("**Pengukuran khusus Sarana B**")
+                        st.markdown("**Pengukuran Back to Back**")
+                        for bn in (1, 2):
+                            vals = [
+                                {
+                                    "Posisi": sisi,
+                                    "Hasil Ukur": row.get(
+                                        f"Back to Back Bogie {bn} {sisi}", ""
+                                    )
+                                }
+                                for sisi in ("A", "B")
+                            ]
+                            st.write(f"Back to Back — Bogie {bn}")
+                            st.dataframe(
+                                pd.DataFrame(vals),
+                                use_container_width=True,
+                                hide_index=True
+                            )
                         for component in ("Tinggi Frame", "Axle Box"):
                             for bn in (1, 2):
                                 vals = [{"Posisi": f"Roda {rn}", "Hasil Ukur": row.get(f"{component} B{bn} R{rn}", "")} for rn in range(1, 5)]
