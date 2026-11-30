@@ -273,29 +273,82 @@ hr { border-color:#294760; }
 <div class="hero">{MPAS_LOGO_HTML}<div class="hero-copy"><h1>M-PAS | MOBILE PERAWATAN SARANA</h1><p>Pemeriksaan · Pemeliharaan · Riwayat Perawatan | GD · GB · B · Lainnya</p></div></div>
 """.replace("{MPAS_LOGO_HTML}", MPAS_LOGO_HTML), unsafe_allow_html=True)
 
+
 # --------------------------- LOGIN APLIKASI ---------------------------
-# Kredensial awal dapat diganti melalui .streamlit/secrets.toml:
-# app_username = "admin"
-# app_password = "GANTI_DENGAN_PASSWORD_KUAT"
-AUTH_USERNAME = str(st.secrets.get("app_username", "admin"))
-AUTH_PASSWORD = str(st.secrets.get("app_password", "KAI@2026!"))
+
+# Membaca banyak akun dari Secrets
+configured_users = st.secrets.get("users", {})
+
+USERS = {
+    str(username).strip(): str(password)
+    for username, password in configured_users.items()
+}
+
+# Jika bagian users belum diisi, tetap gunakan akun lama
+if not USERS:
+    old_username = str(
+        st.secrets.get("app_username", "admin")
+    ).strip()
+
+    old_password = str(
+        st.secrets.get("app_password", "")
+    )
+
+    USERS = {old_username: old_password}
 
 if not st.session_state.get("authenticated", False):
-    st.markdown(f"<div class='hero'>{MPAS_LOGO_HTML}<div class='hero-copy'><h1>M-PAS | MOBILE PERAWATAN SARANA</h1><p>Masuk menggunakan akun petugas yang telah terdaftar.</p></div></div>", unsafe_allow_html=True)
+    st.markdown(
+        f"<div class='hero'>{MPAS_LOGO_HTML}"
+        "<div class='hero-copy'>"
+        "<h1>M-PAS | MOBILE PERAWATAN SARANA</h1>"
+        "<p>Masuk menggunakan akun petugas yang telah terdaftar.</p>"
+        "</div></div>",
+        unsafe_allow_html=True
+    )
+
     with st.form("login_form"):
-        login_user = st.text_input("Nama pengguna", placeholder="Masukkan username")
-        login_pass = st.text_input("Password", type="password", placeholder="Masukkan password")
-        login_submit = st.form_submit_button("MASUK", type="primary", use_container_width=True)
+        login_user = st.text_input(
+            "Nama pengguna",
+            placeholder="Masukkan username"
+        )
+
+        login_pass = st.text_input(
+            "Password",
+            type="password",
+            placeholder="Masukkan password"
+        )
+
+        login_submit = st.form_submit_button(
+            "MASUK",
+            type="primary",
+            use_container_width=True
+        )
+
     if login_submit:
-        valid_user = hmac.compare_digest(login_user.strip(), AUTH_USERNAME)
-        valid_pass = hmac.compare_digest(login_pass, AUTH_PASSWORD)
+        username = login_user.strip()
+        saved_password = USERS.get(username)
+
+        valid_user = username in USERS
+
+        valid_pass = (
+            saved_password is not None
+            and hmac.compare_digest(
+                login_pass,
+                saved_password
+            )
+        )
+
         if valid_user and valid_pass:
             st.session_state["authenticated"] = True
-            st.session_state["login_user"] = login_user.strip()
+            st.session_state["login_user"] = username
             st.rerun()
         else:
             st.error("Username atau password tidak sesuai.")
+
     st.stop()
+
+# --------------------------- GOOGLE CONNECT ---------------------------
+
 
 # --------------------------- GOOGLE CONNECT ---------------------------
 def get_config():
