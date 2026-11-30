@@ -225,6 +225,35 @@ label, .stMarkdown, p, h1, h2, h3, h4 { color:#edf4fb; }
 [data-testid="stExpander"] { background:#10283d; border:1px solid #294760; border-radius:10px; }
 hr { border-color:#294760; }
 .small-muted { color:#9bb2c5; font-size:12px; }
+
+/* M-PAS responsif: tabel lebar berubah menjadi kartu pada layar HP */
+.mobile-record-cards { display:none; }
+.mobile-record-limit { color:#ffb05c; font-size:12px; padding:8px; }
+.mobile-record-card { background:#10283d; border:1px solid #294760; border-radius:12px; margin:8px 0; padding:10px 12px; }
+.mobile-record-card summary { font-weight:750; cursor:pointer; color:#edf4fb; }
+.mobile-record-body { padding-top:8px; }
+.mobile-record-field { padding:7px 0; border-top:1px solid #294760; display:flex; flex-direction:column; gap:3px; overflow-wrap:anywhere; }
+.mobile-record-field strong { color:#9fc6e3; font-size:12px; }
+.mobile-record-field span { color:#f2f7fb; font-size:14px; }
+.mobile-record-field a { color:#ffb05c; }
+@media (max-width: 760px) {
+  .block-container { padding-left: .75rem !important; padding-right: .75rem !important; }
+  [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: .55rem !important; }
+  [data-testid="stHorizontalBlock"] > [data-testid="column"] { min-width: 100% !important; flex: 1 1 100% !important; }
+  [data-testid="stDataFrame"] { display:none !important; }
+  .mobile-record-cards { display:block !important; }
+  [data-testid="stDataEditor"] { max-width:100% !important; overflow-x:hidden !important; }
+  [data-testid="stDataEditor"] [role="grid"] { min-width:0 !important; width:100% !important; }
+  [data-testid="stDataEditor"] [role="columnheader"],
+  [data-testid="stDataEditor"] [role="gridcell"] { white-space:normal !important; min-width:0 !important; }
+  [data-testid="stDataEditor"] [role="columnheader"] { font-size:11px !important; }
+  [data-testid="stDataEditor"] [role="gridcell"] { font-size:12px !important; }
+  [data-testid="stMetric"] { padding:10px !important; }
+  .hero { flex-wrap:wrap !important; }
+  .stButton>button, .stDownloadButton>button { min-height:44px !important; width:100% !important; }
+  input, textarea { font-size:16px !important; }
+}
+
 </style>
 <div class="hero">{MPAS_LOGO_HTML}<div class="hero-copy"><h1>M-PAS | MOBILE PERAWATAN SARANA</h1><p>Pemeriksaan · Pemeliharaan · Riwayat Perawatan | GD · GB · B · Lainnya</p></div></div>
 """.replace("{MPAS_LOGO_HTML}", MPAS_LOGO_HTML), unsafe_allow_html=True)
@@ -856,6 +885,43 @@ def fmt_date(value):
     d = pd.to_datetime(value, errors="coerce")
     return "" if pd.isna(d) else d.strftime("%Y-%m-%d")
 
+
+def render_responsive_table(frame, **kwargs):
+    """Tabel normal di desktop, kartu ringkas per baris di HP agar tidak geser kanan."""
+    from html import escape as html_escape
+    if frame is None:
+        return
+    frame = pd.DataFrame(frame).fillna("")
+    st.dataframe(frame, **kwargs)
+    if frame.empty:
+        st.markdown('<div class="mobile-record-cards"><p>Tidak ada data.</p></div>', unsafe_allow_html=True)
+        return
+    cards = ['<div class="mobile-record-cards">']
+    mobile_frame = frame.head(100)
+    for idx, (_, row) in enumerate(mobile_frame.iterrows(), start=1):
+        title_parts = []
+        for col in ["Tanggal Perawatan", "Tanggal perawatan", "Nomor Sarana", "Nomor sarana", "Program Pemeliharaan", "Jenis Sarana"]:
+            if col in frame.columns and str(row.get(col, "")).strip():
+                title_parts.append(str(row.get(col, "")).strip())
+        title = " · ".join(dict.fromkeys(title_parts)) or f"Data {idx}"
+        cards.append('<details class="mobile-record-card"><summary>' + html_escape(title) + '</summary><div class="mobile-record-body">')
+        for col in frame.columns:
+            value = str(row.get(col, "") or "").strip()
+            if not value or value.lower() == "nan":
+                continue
+            safe_col = html_escape(str(col))
+            if value.startswith("https://") or value.startswith("http://"):
+                safe_url = html_escape(value, quote=True)
+                display = '<a href="' + safe_url + '" target="_blank" rel="noopener">Buka tautan</a>'
+            else:
+                display = html_escape(value).replace("\n", "<br>")
+            cards.append('<div class="mobile-record-field"><strong>' + safe_col + '</strong><span>' + display + '</span></div>')
+        cards.append('</div></details>')
+    if len(frame) > len(mobile_frame):
+        cards.append('<p class=\"mobile-record-limit\">Menampilkan 100 data pertama. Gunakan filter pencarian untuk mempersempit hasil.</p>')
+    cards.append('</div>')
+    st.markdown("".join(cards), unsafe_allow_html=True)
+
 def make_excel(frame):
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
@@ -1029,7 +1095,7 @@ if page == "Dashboard":
             recent["_sort"] = pd.NaT
         recent = recent.sort_values("_sort", ascending=False).drop(columns="_sort").head(10)
         show_cols = [c for c in ["Tanggal Perawatan","Jenis Sarana","Nomor Sarana","Program Pemeliharaan","Depo/Lokasi","Status SO/TSO"] if c in recent.columns]
-        st.dataframe(recent[show_cols], use_container_width=True, hide_index=True)
+        render_responsive_table(recent[show_cols], use_container_width=True, hide_index=True)
     else:
         st.info("Belum ada catatan perawatan. Mulai dengan menu Input Perawatan.")
    
@@ -1115,23 +1181,35 @@ elif page == "Input Perawatan":
         for component, label in list_tampil:
             if component == "Back to Back":
                 st.markdown(f"**{label}**")
-                initial_special = pd.DataFrame({"Posisi": ["Bogie 1 A", "Bogie 1 B", "Bogie 2 A", "Bogie 2 B"], "Hasil Ukur": ["", "", "", ""]})
-                special_tables[f"{component}"] = st.data_editor(initial_special, key=f"{component.lower().replace(' ', '_')}", use_container_width=True, hide_index=True, num_rows="fixed", disabled=["Posisi"], column_config={"Posisi": st.column_config.TextColumn("Posisi", width=150), "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=160, help="Tanda koma (,)")})
+                special_rows = []
+                for bn in (1, 2):
+                    cols = st.columns(2)
+                    for side_idx, side in enumerate(("A", "B")):
+                        position = f"Bogie {bn} {side}"
+                        with cols[side_idx]:
+                            measured = st.text_input(f"{position} — hasil ukur", key=f"back_to_back_b{bn}_{side.lower()}", placeholder="Hasil ukur (mm)")
+                        special_rows.append({"Posisi": position, "Hasil Ukur": measured})
+                special_tables[component] = pd.DataFrame(special_rows)
                 continue
             for bn in (1, 2):
-                st.markdown(f"**{label} - Bogie {bn}**")
-                initial_special = pd.DataFrame({"Posisi": [f"Roda {i}" for i in range(1, 5)], "Hasil Ukur": ["", "", "", ""]})
-                special_tables[f"{component}_B{bn}"] = st.data_editor(initial_special, key=f"{component.lower().replace(' ', '_')}_b{bn}", use_container_width=True, hide_index=True, num_rows="fixed", disabled=["Posisi"], column_config={"Posisi": st.column_config.TextColumn("Posisi", width=150), "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=160, help="Tanda koma (,)")})
-       
-        if jenis_sarana == "B" and program in ["P3", "P6", "P12"]:                   
+                st.markdown(f"**{label} — Bogie {bn}**")
+                special_rows = []
+                for rn in range(1, 5):
+                    measured = st.text_input(f"Roda {rn} — hasil ukur", key=f"{component.lower().replace(' ', '_')}_b{bn}_r{rn}", placeholder="Hasil ukur (mm)")
+                    special_rows.append({"Posisi": f"Roda {rn}", "Hasil Ukur": measured})
+                special_tables[f"{component}_B{bn}"] = pd.DataFrame(special_rows)
+
+        if jenis_sarana == "B" and program in ["P3", "P6", "P12"]:
             for bn in (1, 2):
                 st.markdown(f"**Spring Plank — Bogie {bn}**")
-                initial_spring = pd.DataFrame({"Posisi": [f"Bogie {bn} A", f"Bogie {bn} B"], "Hasil Ukur": ["", ""]})
-                special_tables[f"Spring_Plank_B{bn}"] = st.data_editor(
-                    initial_spring, key=f"spring_plank_b{bn}", use_container_width=True,
-            hide_index=True, num_rows="fixed", disabled=["Posisi"],
-            column_config={"Posisi": st.column_config.TextColumn("Posisi", width=150),
-                            "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=160, help="Tanda koma (,) diperbolehkan, contoh 12,5.")})
+                spring_rows = []
+                cols = st.columns(2)
+                for side_idx, side in enumerate(("A", "B")):
+                    position = f"Bogie {bn} {side}"
+                    with cols[side_idx]:
+                        measured = st.text_input(f"{position} — hasil ukur", key=f"spring_plank_b{bn}_{side.lower()}", placeholder="Hasil ukur (mm)")
+                    spring_rows.append({"Posisi": position, "Hasil Ukur": measured})
+                special_tables[f"Spring_Plank_B{bn}"] = pd.DataFrame(spring_rows)
 
         center_plate = ""
         if not jenis_perbaikan and not hide_extra:
@@ -1468,11 +1546,20 @@ elif page == "Edit & Persetujuan":
                     }])
                     protected = [c for c in ["ID", "Waktu Input", "Dibuat Oleh", "Status Approval", "Disetujui Oleh", "Waktu Approval"] if c in edit_frame.columns]
                     with st.form(f"edit_record_{selected_id}"):
-                        edited_frame = st.data_editor(
-                            edit_frame, key=f"editor_{selected_id}", use_container_width=True,
-                            hide_index=True, num_rows="fixed", disabled=protected,
-                            column_config={c: st.column_config.TextColumn(c, width="medium", help="Kolom hasil ukur menerima angka desimal dengan tanda koma (,) misalnya 12,5.") if any(k in c.lower() for k in ["diameter", "flens", "bidang jalan", "tinggi frame", "axle box", "spring plank", "center plate", "boffer", "knuckle", "brake", "release", "torak", "tekanan"]) else st.column_config.TextColumn(c, width="medium") for c in edit_frame.columns}
-                        )
+                        st.caption("Form edit ramah HP: setiap kolom tampil satu per satu agar tidak perlu menggeser tabel ke kanan.")
+                        edited_values = {}
+                        for field_name in edit_frame.columns:
+                            current_value = str(edit_frame.iloc[0].get(field_name, "") or "")
+                            is_protected = field_name in protected
+                            # Gunakan label lengkap dan key stabil per ID + nama kolom.
+                            edited_values[field_name] = st.text_input(
+                                field_name,
+                                value=current_value,
+                                key=f"edit_field_{selected_id}_{field_name}",
+                                disabled=is_protected,
+                                help="Untuk hasil ukur, gunakan koma sebagai desimal, contoh 12,5."
+                            )
+                        edited_frame = pd.DataFrame([edited_values], columns=edit_frame.columns)
                         save_edit = st.form_submit_button("💾 SIMPAN PERUBAHAN", type="primary", use_container_width=True)
                     if save_edit:
                         # Pemeriksaan ulang status langsung dari Google Sheet agar tidak bisa mengedit data yang baru disetujui.
@@ -1596,7 +1683,7 @@ elif page == "Riwayat Perawatan":
             "Back to Back B2 A", "Back to Back B2 B",
             "Foto Sarana", "Foto Sebelum", "Foto Saat Perbaikan", "Foto Sesudah"
         ] if c in result]
-        st.dataframe(result[visible], use_container_width=True, hide_index=True, column_config={
+        render_responsive_table(result[visible], use_container_width=True, hide_index=True, column_config={
             "Foto Sarana":st.column_config.LinkColumn("Foto sarana", display_text="Buka foto"),
             "Foto Sebelum":st.column_config.LinkColumn("Foto sebelum", display_text="Buka foto"),
             "Foto Saat Perbaikan":st.column_config.LinkColumn("Foto saat perbaikan", display_text="Buka foto"),
@@ -1642,13 +1729,10 @@ elif page == "Riwayat Perawatan":
                                 for sisi in ("A", "B")
                             ]
                             st.write(f"Back to Back — Bogie {bn}")
-                            st.dataframe(
-                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
-                                column_config={
+                            render_responsive_table(pd.DataFrame(vals), use_container_width=True, hide_index=True, column_config={
                                     "Posisi": st.column_config.TextColumn("Posisi", width=150),
                                     "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
-                                }
-                            )
+                                })
 
                         for component, header_component in (("Tinggi Frame", "Tinggi frame"), ("Axle Box", "Axle Box")):
                             for bn in (1, 2):
@@ -1658,13 +1742,10 @@ elif page == "Riwayat Perawatan":
                                     for rn in range(1, 5)
                                 ]
                                 st.write(f"{component} — Bogie {bn}")
-                                st.dataframe(
-                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
-                                column_config={
+                                render_responsive_table(pd.DataFrame(vals), use_container_width=True, hide_index=True, column_config={
                                     "Posisi": st.column_config.TextColumn("Posisi", width=150),
                                     "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
-                                }
-                            )
+                                })
 
                         for bn in (1, 2):
                             vals = [
@@ -1678,13 +1759,10 @@ elif page == "Riwayat Perawatan":
                             ]
                             
                             st.write(f"Spring Plank — Bogie {bn}")
-                            st.dataframe(
-                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
-                                column_config={
+                            render_responsive_table(pd.DataFrame(vals), use_container_width=True, hide_index=True, column_config={
                                     "Posisi": st.column_config.TextColumn("Posisi", width=150),
                                     "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
-                                }
-                            )
+                                })
                     # GD program P12 juga memiliki pengukuran Back to Back.
                     # Tampilkan pada detail riwayat, meskipun bukan jenis sarana B.
                     if (str(row.get("Jenis Sarana", "")).strip().upper() == "GD"
@@ -1697,28 +1775,22 @@ elif page == "Riwayat Perawatan":
                                 for sisi in ("A", "B")
                             ]
                             st.write(f"Back to Back — Bogie {bn}")
-                            st.dataframe(
-                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
-                                column_config={
+                            render_responsive_table(pd.DataFrame(vals), use_container_width=True, hide_index=True, column_config={
                                     "Posisi": st.column_config.TextColumn("Posisi", width=150),
                                     "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
-                                }
-                            )
+                                })
 
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
                             rows.append({"Roda":f"Roda {rn}","Diameter":row.get(f"Diameter B{bn} R{rn}",""),"Flens":row.get(f"Flens B{bn} R{rn}",""),"Bidang Jalan":row.get(f"Bidang Jalan B{bn} R{rn}","")})
                         st.markdown(f"**Hasil pengukuran Bogie {bn}**")
-                        st.dataframe(
-                            pd.DataFrame(rows), use_container_width=True, hide_index=True,
-                            column_config={
+                        render_responsive_table(pd.DataFrame(rows), use_container_width=True, hide_index=True, column_config={
                                 "Roda": st.column_config.TextColumn("Posisi", width=105),
                                 "Diameter": st.column_config.TextColumn("Diameter", width=115),
                                 "Flens": st.column_config.TextColumn("Flens", width=105),
                                 "Bidang Jalan": st.column_config.TextColumn("Bidang jalan", width=135),
-                            }
-                        )
+                            })
                     if row.get("Foto Sarana", ""): st.markdown(f"[📷 Buka foto sarana]({row['Foto Sarana']})")
                     if row["Foto Sebelum"]: st.markdown(f"[📷 Buka foto sebelum]({row['Foto Sebelum']})")
                     if row.get("Foto Saat Perbaikan", ""): st.markdown(f"[📷 Buka foto saat perbaikan]({row['Foto Saat Perbaikan']})")
@@ -1828,7 +1900,7 @@ elif page == "Laporan Otomatis":
                 st.bar_chart(r["Status SO/TSO"].value_counts())
             st.markdown("#### Data sesuai filter")
             hidden_legacy = [c for c in ["Mulai Dinas", "Komponen"] if c in r.columns]
-            st.dataframe(r.drop(columns=hidden_legacy), use_container_width=True, hide_index=True)
+            render_responsive_table(r.drop(columns=hidden_legacy), use_container_width=True, hide_index=True)
             safe_start, safe_end = start.isoformat(), end.isoformat()
             st.download_button("⬇️ Unduh CSV", r.to_csv(index=False).encode("utf-8-sig"), file_name=f"laporan_perawatan_{safe_start}_{safe_end}.csv", mime="text/csv")
             st.download_button("⬇️ Unduh Excel", make_excel(r), file_name=f"laporan_perawatan_{safe_start}_{safe_end}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
