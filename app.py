@@ -1568,7 +1568,14 @@ elif page == "Riwayat Perawatan":
         else:
             result["_date"] = pd.NaT
         result = result.sort_values("_date", ascending=False).drop(columns="_date")
-        visible = [c for c in ["Tanggal Perawatan","Jenis Sarana","Nomor Sarana","Program Pemeliharaan","P24/P48 Terakhir","Depo/Lokasi","Status SO/TSO","Status Approval","Disetujui Oleh","Nama Petugas","Foto Sarana","Foto Sebelum","Foto Saat Perbaikan","Foto Sesudah"] if c in result]
+        visible = [c for c in [
+            "Tanggal Perawatan", "Jenis Sarana", "Nomor Sarana",
+            "Program Pemeliharaan", "P24/P48 Terakhir", "Depo/Lokasi",
+            "Status SO/TSO", "Status Approval", "Disetujui Oleh", "Nama Petugas",
+            "Back to Back B1 A", "Back to Back B1 B",
+            "Back to Back B2 A", "Back to Back B2 B",
+            "Foto Sarana", "Foto Sebelum", "Foto Saat Perbaikan", "Foto Sesudah"
+        ] if c in result]
         st.dataframe(result[visible], use_container_width=True, hide_index=True, column_config={
             "Foto Sarana":st.column_config.LinkColumn("Foto sarana", display_text="Buka foto"),
             "Foto Sebelum":st.column_config.LinkColumn("Foto sebelum", display_text="Buka foto"),
@@ -1658,6 +1665,26 @@ elif page == "Riwayat Perawatan":
                                     "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
                                 }
                             )
+                    # GD program P12 juga memiliki pengukuran Back to Back.
+                    # Tampilkan pada detail riwayat, meskipun bukan jenis sarana B.
+                    if (str(row.get("Jenis Sarana", "")).strip().upper() == "GD"
+                            and str(row.get("Program Pemeliharaan", "")).strip().upper() == "P12"):
+                        st.markdown("**Pengukuran Back to Back — GD P12**")
+                        for bn in (1, 2):
+                            vals = [
+                                {"Posisi": f"Bogie {bn} {sisi}",
+                                 "Hasil Ukur": row.get(f"Back to Back B{bn} {sisi}", "")}
+                                for sisi in ("A", "B")
+                            ]
+                            st.write(f"Back to Back — Bogie {bn}")
+                            st.dataframe(
+                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
+                                column_config={
+                                    "Posisi": st.column_config.TextColumn("Posisi", width=150),
+                                    "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
+                                }
+                            )
+
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
