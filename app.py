@@ -1065,17 +1065,37 @@ elif page == "Input Perawatan":
             with b2: no_bogie2 = st.text_input("Nomor Bogie 2")
             st.markdown("### 3. Pengukuran roda")
             st.caption("Hasil pengukuran dapat menggunakan tanda koma (,) untuk angka desimal, contoh: 12,5 atau 145,75.")
-            for bogie_num in (1,2):
+            # Form input roda memakai field tetap, bukan st.data_editor.
+            # Ini mencegah kolom Posisi roda/Diameter/Flens/Bidang jalan
+            # tertukar urutannya akibat drag atau tampilan tabel di HP.
+            for bogie_num in (1, 2):
                 st.markdown(f"**Bogie {bogie_num}**")
-                initial = pd.DataFrame({"Roda": ["Roda 1","Roda 2","Roda 3","Roda 4"], "Diameter": ["","","",""], "Flens": ["","","",""], "Bidang Jalan": ["","","",""]})
-                wheel_tables[bogie_num] = st.data_editor(
-                    initial, key=f"wheel_table_{bogie_num}", use_container_width=True, hide_index=True,
-                    disabled=["Roda"], num_rows="fixed", column_config={
-                        "Roda": st.column_config.TextColumn("Posisi roda", width=110),
-                        "Diameter": st.column_config.TextColumn("Diameter", width=120, help="Gunakan koma untuk desimal, contoh 845,5."),
-                        "Flens": st.column_config.TextColumn("Flens", width=110, help="Gunakan koma untuk desimal, contoh 28,5."),
-                        "Bidang Jalan": st.column_config.TextColumn("Bidang jalan", width=140, help="Gunakan koma untuk desimal, contoh 32,5."),
+                wheel_rows = []
+                for roda_num in range(1, 5):
+                    st.markdown(f"**Roda {roda_num}**")
+                    c_d, c_f, c_j = st.columns(3)
+                    with c_d:
+                        diameter = st.text_input(
+                            "Diameter", key=f"wheel_b{bogie_num}_r{roda_num}_diameter",
+                            placeholder="Diameter (mm)"
+                        )
+                    with c_f:
+                        flens = st.text_input(
+                            "Flens", key=f"wheel_b{bogie_num}_r{roda_num}_flens",
+                            placeholder="Flens (mm)"
+                        )
+                    with c_j:
+                        bidang_jalan = st.text_input(
+                            "Bidang jalan", key=f"wheel_b{bogie_num}_r{roda_num}_jalan",
+                            placeholder="Bidang jalan (mm)"
+                        )
+                    wheel_rows.append({
+                        "Roda": f"Roda {roda_num}",
+                        "Diameter": diameter,
+                        "Flens": flens,
+                        "Bidang Jalan": bidang_jalan,
                     })
+                wheel_tables[bogie_num] = pd.DataFrame(wheel_rows)
         # Back to Back ditampilkan untuk Sarana B program P3/P6/P12,
         # serta Sarana GD khusus program P12.
         show_back_to_back = (
