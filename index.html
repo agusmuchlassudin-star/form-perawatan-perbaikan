@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#063a78">
+  <meta name="description" content="M-PAS - Management Perawatan dan Perbaikan">
+  <title>M-PAS</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <style>
+    :root { color-scheme: dark; --navy:#062b59; --blue:#0878d1; --orange:#ff7900; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; min-height:100%; background:#06172d; color:#fff; font-family:Arial,Helvetica,sans-serif; }
+    header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:linear-gradient(110deg,#062b59,#0878d1); border-bottom:3px solid var(--orange); }
+    header img { width:46px; height:46px; object-fit:contain; }
+    .brand { font-size:22px; font-weight:800; letter-spacing:.5px; }
+    .subtitle { font-size:12px; opacity:.9; margin-top:3px; }
+    .actions { display:flex; gap:8px; margin-left:auto; }
+    a.button { display:inline-block; text-decoration:none; font-weight:700; color:#fff; background:var(--orange); border:1px solid #ffb15c; border-radius:10px; padding:10px 13px; font-size:14px; }
+    main { height:calc(100dvh - 69px); min-height:400px; }
+    iframe { width:100%; height:100%; border:0; background:#fff; }
+    @media(max-width:520px) {
+      header { padding:8px 10px; gap:8px; }
+      header img { width:38px; height:38px; }
+      .brand { font-size:18px; }
+      .subtitle { font-size:10px; }
+      a.button { padding:9px 10px; font-size:12px; }
+      main { height:calc(100dvh - 57px); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="./icon-192.png" alt="Logo M-PAS">
+    <div>
+      <div class="brand">M-PAS</div>
+      <div class="subtitle">Management Perawatan dan Perbaikan</div>
+    </div>
+    <div class="actions">
+      <a class="button" href="https://form-perawatan-perbaikan-frtrynjlt9zlside3jpl6y.streamlit.app/" target="_blank" rel="noopener">Buka penuh ↗</a>
+    </div>
+  </header>
+  <main>
+    <iframe title="Aplikasi M-PAS" src="https://form-perawatan-perbaikan-frtrynjlt9zlside3jpl6y.streamlit.app/?embed=true" allow="clipboard-read; clipboard-write"></iframe>
+  </main>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+    }
+  </script>
+</body>
+</html>
