@@ -1870,108 +1870,147 @@ elif page == "Riwayat Perawatan":
         st.info("Data tidak ditemukan. Periksa kembali filter pencarian.")
 
 # --------------------------- REPORT ---------------------------
+# --------------------------- REPORT ---------------------------
 elif page == "Laporan Otomatis":
     st.subheader("Laporan dan Rekapitulasi Perawatan")
+
     if df.empty:
         st.info("Belum ada data untuk dilaporkan.")
     else:
-        d1,d2 = st.columns(2)
-        with d1: start = st.date_input("Dari tanggal", value=date(date.today().year,1,1), key="report_start")
-        with d2: end = st.date_input("Sampai tanggal", value=date.today(), key="report_end")
+        def _nc(name):
+            return re.sub(r"\s+", " ", str(name).strip()).casefold()
+
+        def _pick(frame, names):
+            """Ambil nilai pertama yang terisi dari beberapa kemungkinan nama kolom."""
+            out = pd.Series([""] * len(frame), index=frame.index, dtype=object)
+            wanted = {_nc(n) for n in names}
+            for col in frame.columns:
+                if _nc(col) in wanted:
+                    vals = frame[col].fillna("").astype(str).str.strip()
+                    out = out.where(out.ne(""), vals)
+            return out
+
+        def _parse_tanggal(series):
+            s = series.fillna("").astype(str).str.strip()
+            iso = pd.to_datetime(s, format="%Y-%m-%d", errors="coerce")
+            sisa = pd.to_datetime(s.where(iso.isna(), ""), errors="coerce", dayfirst=True)
+            return iso.fillna(sisa)
+
+        # ---------- Normalisasi data ----------
+        r = df.copy()
+        r.columns = [str(c).strip() for c in r.columns]
+        r = r.loc[:, ~pd.Index(r.columns).duplicated(keep="first")]
+
+        tgl_asli = _pick(r, ["Tanggal Perawatan", "Tanggal Pemeriksaan"])
+        jenis = _pick(r, ["Jenis Sarana"]).str.upper()
+        program_col = _pick(r, ["Program Pemeliharaan"])
+        status_col = _pick(r, ["Status SO/TSO", "Status"]).str.strip()
+
+        status_map = {"SO": "SO", "TSO": "TSO"}
+        status_col = status_col.apply(
+            lambda v: status_map.get(v.upper(), "Belum ditentukan") if v else "Belum ditentukan"
+        )
+
+        # Buang kolom varian lama agar tidak dobel
+        canon_keys = {
+            "tanggal perawatan", "tanggal pemeriksaan", "jenis sarana",
+            "program pemeliharaan", "status so/tso", "status",
+        }
+        r = r.drop(columns=[c for c in r.columns if _nc(c) in canon_keys] +
+                   [c for c in ["Mulai Dinas", "Komponen"] if c in r.columns],
+                   errors="ignore")
+
+        r["_tgl"] = _parse_tanggal(tgl_asli)
+        r.insert(0, "Tanggal Perawatan",
+                 r["_tgl"].dt.strftime("%Y-%m-%d").fillna(tgl_asli))
+        r.insert(1, "Jenis Sarana", jenis.replace("", "(Kosong)"))
+        r.insert(2, "Program Pemeliharaan", program_col.replace("", "(Kosong)"))
+        r.insert(3, "Status SO/TSO", status_col)
+
+        # ---------- Filter tanggal ----------
+        tgl_valid = r["_tgl"].dropna()
+        tgl_min = tgl_valid.min().date() if not tgl_valid.empty else date(date.today().year, 1, 1)
+        tgl_max = max(tgl_valid.max().date(), date.today()) if not tgl_valid.empty else date.today()
+
+        d1, d2 = st.columns(2)
+        with d1:
+            start = st.date_input("Dari tanggal", value=tgl_min, format="DD/MM/YYYY", key="report_start_v2")
+        with d2:
+            end = st.date_input("Sampai tanggal", value=tgl_max, format="DD/MM/YYYY", key="report_end_v2")
         if start > end:
             st.error("Tanggal awal tidak boleh melewati tanggal akhir.")
             st.stop()
-        r = df.copy()
-        r.columns = [str(c).strip() for c in r.columns]
 
-        # Jika data hasil gabungan memiliki baris header di dalam data,
-        # gunakan baris yang berisi header "Tanggal Perawatan" dan "Jenis sarana".
-        header_row_index = None
-        for row_index, row_values in enumerate(r.itertuples(index=False, name=None)):
-            normalized_values = [
-                str(value).strip().casefold() for value in row_values
-            ]
-            if (
-                any("tanggal perawatan" == value for value in normalized_values)
-                and any("jenis sarana" == value for value in normalized_values)
-            ):
-                header_row_index = row_index
-                break
+        tanpa_tanggal = int(r["_tgl"].isna().sum())
+        sertakan_tanpa_tanggal = False
+        if tanpa_tanggal:
+            sertakan_tanpa_tanggal = st.checkbox(
+                f"Sertakan {tanpa_tanggal:,} data yang tanggalnya kosong / tidak terbaca",
+                value=False,
+            )
 
-        if header_row_index is not None:
-            new_headers = [
-                str(value).strip() for value in r.iloc[header_row_index].tolist()
-            ]
-            r = r.iloc[header_row_index + 1:].reset_index(drop=True)
-            r.columns = new_headers
+        # ---------- Pilihan dropdown dari SELURUH data (bukan hasil filter) ----------
+        opsi_jenis = sorted(r["Jenis Sarana"].unique().tolist())
+        opsi_program = list(dict.fromkeys(
+            PROGRAMS + sorted(r["Program Pemeliharaan"].unique().tolist())
+        ))
+        opsi_status = ["SO", "TSO", "Belum ditentukan"]
 
-        # Normalisasi nama kolom setelah header final ditentukan.
-        # Casefold menangani perbedaan huruf besar/kecil.
-        canonical_names = {
-            "tanggal perawatan": "Tanggal Perawatan",
-            "jenis sarana": "Jenis Sarana",
-            "program pemeliharaan": "Program Pemeliharaan",
-            "nomor sarana": "Nomor Sarana",
-            "depo/lokasi": "Depo/Lokasi",
-            "status so/tso": "Status SO/TSO",
-        }
-        renamed_columns = []
-        for column in r.columns:
-            normalized = str(column).strip().casefold()
-            if normalized.startswith("status"):
-                renamed_columns.append("Status SO/TSO")
-            else:
-                renamed_columns.append(canonical_names.get(normalized, str(column).strip()))
-        r.columns = renamed_columns
+        x, y, z = st.columns(3)
+        with x:
+            sel_jenis = st.multiselect("Jenis sarana", opsi_jenis, default=opsi_jenis)
+        with y:
+            sel_program = st.multiselect("Program", opsi_program, default=opsi_program)
+        with z:
+            sel_status = st.multiselect("Status", opsi_status, default=opsi_status)
 
-        # Hindari kolom ganda setelah normalisasi.
-        r = r.loc[:, ~pd.Index(r.columns).duplicated(keep="first")]
+        # ---------- Terapkan filter ----------
+        mask = r["_tgl"].between(pd.Timestamp(start), pd.Timestamp(end))
+        if sertakan_tanpa_tanggal:
+            mask = mask | r["_tgl"].isna()
+        mask &= r["Jenis Sarana"].isin(sel_jenis)
+        mask &= r["Program Pemeliharaan"].isin(sel_program)
+        mask &= r["Status SO/TSO"].isin(sel_status)
+        hasil = r[mask].sort_values("_tgl", ascending=False, na_position="last")
 
-        # Pastikan kolom yang digunakan filter tersedia agar tidak KeyError.
-        for required_column in [
-            "Tanggal Perawatan",
-            "Jenis Sarana",
-            "Program Pemeliharaan",
-            "Status SO/TSO",
-        ]:
-            if required_column not in r.columns:
-                r[required_column] = ""
-
-        parsed = pd.to_datetime(
-            r["Tanggal Perawatan"], errors="coerce", dayfirst=True
+        # ---------- Ringkasan ----------
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Jumlah catatan", f"{len(hasil):,}")
+        m2.metric("GD / GB", f"{int(hasil['Jenis Sarana'].isin(['GD', 'GB']).sum()):,}")
+        m3.metric("B", f"{int((hasil['Jenis Sarana'] == 'B').sum()):,}")
+        m4.metric("TSO", f"{int((hasil['Status SO/TSO'] == 'TSO').sum()):,}")
+        st.caption(
+            f"Total data di database: {len(r):,} · "
+            f"Rentang tanggal data: {tgl_min.strftime('%d/%m/%Y')} – {tgl_max.strftime('%d/%m/%Y')} · "
+            f"Tanggal tidak terbaca: {tanpa_tanggal:,}"
         )
-        valid_dates = parsed.notna()
-        r = r[valid_dates & (parsed.dt.date >= start) & (parsed.dt.date <= end)]
-        x,y,z = st.columns(3)
-        with x: types = st.multiselect("Jenis sarana", sorted([v for v in r["Jenis Sarana"].dropna().astype(str).unique()]), default=sorted([v for v in r["Jenis Sarana"].dropna().astype(str).unique()]))
-        with y: programs = st.multiselect("Program", PROGRAMS, default=PROGRAMS)
-        with z: statuses = st.multiselect("Status", ["SO","TSO","Belum ditentukan"], default=["SO","TSO","Belum ditentukan"])
-        if not types:
-            types = sorted([v for v in r["Jenis Sarana"].dropna().unique()])
-        r = r[
-            r["Jenis Sarana"].astype(str).isin(types)
-            & r["Program Pemeliharaan"].astype(str).isin(programs)
-            & r["Status SO/TSO"].astype(str).isin(statuses)
-        ]
-        m1,m2,m3,m4 = st.columns(4)
-        m1.metric("Jumlah catatan", f"{len(r):,}")
-        m2.metric("GD / GB", f"{int(r['Jenis Sarana'].isin(['GD','GB']).sum()):,}")
-        m3.metric("B", f"{int((r['Jenis Sarana']=='B').sum()):,}")
-        m4.metric("TSO", f"{int((r['Status SO/TSO']=='TSO').sum()):,}")
-        if len(r):
-            left,right = st.columns(2)
+
+        if len(hasil):
+            tampil = hasil.drop(columns=["_tgl"])
+            left, right = st.columns(2)
             with left:
                 st.markdown("#### Rekap program pemeliharaan")
-                st.bar_chart(r["Program Pemeliharaan"].value_counts())
+                st.bar_chart(tampil["Program Pemeliharaan"].value_counts())
             with right:
                 st.markdown("#### Rekap status sarana")
-                st.bar_chart(r["Status SO/TSO"].value_counts())
+                st.bar_chart(tampil["Status SO/TSO"].value_counts())
+
             st.markdown("#### Data sesuai filter")
-            hidden_legacy = [c for c in ["Mulai Dinas", "Komponen"] if c in r.columns]
-            render_responsive_table(r.drop(columns=hidden_legacy), use_container_width=True, hide_index=True)
+            render_responsive_table(tampil, use_container_width=True, hide_index=True)
+
             safe_start, safe_end = start.isoformat(), end.isoformat()
-            st.download_button("⬇️ Unduh CSV", r.to_csv(index=False).encode("utf-8-sig"), file_name=f"laporan_perawatan_{safe_start}_{safe_end}.csv", mime="text/csv")
-            st.download_button("⬇️ Unduh Excel", make_excel(r), file_name=f"laporan_perawatan_{safe_start}_{safe_end}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            st.download_button(
+                "⬇️ Unduh CSV",
+                tampil.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"laporan_perawatan_{safe_start}_{safe_end}.csv",
+                mime="text/csv",
+            )
+            st.download_button(
+                "⬇️ Unduh Excel",
+                make_excel(tampil),
+                file_name=f"laporan_perawatan_{safe_start}_{safe_end}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
         else:
             st.warning("Tidak ada data sesuai filter yang dipilih.")
 
