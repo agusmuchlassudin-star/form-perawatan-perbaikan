@@ -164,7 +164,20 @@ div[data-testid="stMetric"] label, div[data-testid="stMetric"] [data-testid="stM
 .stButton>button:hover, .stDownloadButton>button:hover { background:#ff9b43; color:white; border:0; }
 input, textarea, [data-baseweb="select"] > div { background-color:#f8fbff !important; color:#12283b !important; border-radius:7px !important; }
 label, .stMarkdown, p, h1, h2, h3, h4 { color:#edf4fb; }
-[data-testid="stDataFrame"] { border:1px solid #294760; border-radius:10px; }
+[data-testid="stDataFrame"] {
+    border:1px solid #294760;
+    border-radius:10px;
+    overflow-x:auto !important;
+    max-width:100% !important;
+}
+/* Di HP, tabel tidak dipaksa mengecil atau membungkus kolom.
+   Lebar kolom mengikuti column_config; layar sempit menggeser tabel ke samping. */
+[data-testid="stDataFrame"] [role="grid"] { min-width:max-content !important; }
+[data-testid="stDataFrame"] [role="columnheader"],
+[data-testid="stDataFrame"] [role="gridcell"] {
+    white-space:nowrap !important;
+    box-sizing:border-box !important;
+}
 /* Tabel pengukuran: tampilan konsisten di HP, tablet, dan komputer.
    Lebar kolom ditetapkan melalui column_config (piksel); layar sempit
    menggeser tabel secara horizontal, bukan mengubah urutan kolom. */
@@ -173,6 +186,10 @@ label, .stMarkdown, p, h1, h2, h3, h4 { color:#edf4fb; }
     border-radius: 10px !important;
     overflow-x: auto !important;
 }
+/* Kunci grid editor pada lebar kolom yang ditentukan, bukan mengikuti lebar HP. */
+[data-testid="stDataEditor"] [role="grid"] { min-width:max-content !important; }
+[data-testid="stDataEditor"] [role="columnheader"],
+[data-testid="stDataEditor"] [role="gridcell"] { box-sizing:border-box !important; }
 [data-testid="stDataEditor"] [role="columnheader"] {
     min-height: 42px !important;
     height: 42px !important;
@@ -528,17 +545,67 @@ def upload_photo(drive, uploaded, folder_id, filename, make_public=False):
         ) from exc
 
 def get_month_sheet(sh, tanggal_obj):
-    # Bikin / cari tab sheet "November 2026"
-    _bulan = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"]
-    _nama = f"{_bulan[tanggal_obj.month-1]} {tanggal_obj.year}"
+    """
+    Cari sheet bulanan. Jika belum ada, buat dengan menyalin format dan
+    susunan header dari sheet November pada tahun yang sama.
+    Isi transaksi November tidak ikut disalin ke bulan baru.
+    """
+    _bulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni",
+              "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
+    _nama = f"{_bulan[tanggal_obj.month - 1]} {tanggal_obj.year}"
+
     try:
         ws_m = sh.worksheet(_nama)
     except gspread.WorksheetNotFound:
-        ws_m = sh.add_worksheet(title=_nama, rows=3000, cols=len(HEADERS))
-        ws_m.update(range_name="A1", values=[HEADERS])
-    # Kalo sheet baru tapi header kosong
+        ws_m = None
+
+    # Jika tab bulan ini sudah telanjur dibuat tetapi masih kosong, ganti
+    # dengan salinan template November agar tampilannya ikut seragam.
+    if ws_m is not None and _nama != f"November {tanggal_obj.year}":
+        try:
+            template_check = sh.worksheet(f"November {tanggal_obj.year}")
+            current_values = ws_m.get_all_values()
+            template_header = template_check.row_values(1)
+            current_header = current_values[0] if current_values else []
+            has_records = any(any(str(cell).strip() for cell in row) for row in current_values[1:])
+            if template_header and current_header != template_header and not has_records:
+                sh.del_worksheet(ws_m)
+                ws_m = None
+        except gspread.WorksheetNotFound:
+            pass
+
+    if ws_m is None:
+        template = None
+        # November menjadi template utama agar header/format bulan baru sama.
+        try:
+            template = sh.worksheet(f"November {tanggal_obj.year}")
+        except gspread.WorksheetNotFound:
+            template = None
+
+        if template is not None and template.title != _nama:
+            try:
+                ws_m = sh.duplicate_sheet(template.id, new_sheet_name=_nama)
+                # Bersihkan transaksi saja; header, format, lebar kolom,
+                # warna, dan pengaturan tampilan November tetap dipertahankan.
+                ws_m.batch_clear([f"A2:ZZ{max(ws_m.row_count, 3000)}"])
+            except Exception:
+                # Fallback bila API duplikasi sheet tidak tersedia.
+                ws_m = sh.add_worksheet(
+                    title=_nama, rows=3000,
+                    cols=max(len(HEADERS), template.col_count)
+                )
+                template_header = template.row_values(1)
+                ws_m.update(
+                    range_name="A1", values=[template_header or HEADERS],
+                    value_input_option="RAW"
+                )
+        else:
+            # Jika sheet November belum tersedia, gunakan header standar aplikasi.
+            ws_m = sh.add_worksheet(title=_nama, rows=3000, cols=len(HEADERS))
+            ws_m.update(range_name="A1", values=[HEADERS], value_input_option="RAW")
+
     if not ws_m.row_values(1):
-        ws_m.update(range_name="A1", values=[HEADERS])
+        ws_m.update(range_name="A1", values=[HEADERS], value_input_option="RAW")
     return ws_m, _nama
 
 
@@ -1540,7 +1607,13 @@ elif page == "Riwayat Perawatan":
                                 for sisi in ("A", "B")
                             ]
                             st.write(f"Back to Back — Bogie {bn}")
-                            st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
+                            st.dataframe(
+                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
+                                column_config={
+                                    "Posisi": st.column_config.TextColumn("Posisi", width=150),
+                                    "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
+                                }
+                            )
 
                         for component, header_component in (("Tinggi Frame", "Tinggi frame"), ("Axle Box", "Axle Box")):
                             for bn in (1, 2):
@@ -1550,7 +1623,13 @@ elif page == "Riwayat Perawatan":
                                     for rn in range(1, 5)
                                 ]
                                 st.write(f"{component} — Bogie {bn}")
-                                st.dataframe(pd.DataFrame(vals), use_container_width=True, hide_index=True)
+                                st.dataframe(
+                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
+                                column_config={
+                                    "Posisi": st.column_config.TextColumn("Posisi", width=150),
+                                    "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
+                                }
+                            )
 
                         for bn in (1, 2):
                             vals = [
@@ -1565,16 +1644,26 @@ elif page == "Riwayat Perawatan":
                             
                             st.write(f"Spring Plank — Bogie {bn}")
                             st.dataframe(
-                                pd.DataFrame(vals),
-                                use_container_width=True,
-                                hide_index=True
+                                pd.DataFrame(vals), use_container_width=True, hide_index=True,
+                                column_config={
+                                    "Posisi": st.column_config.TextColumn("Posisi", width=150),
+                                    "Hasil Ukur": st.column_config.TextColumn("Hasil ukur", width=150),
+                                }
                             )
                     for bn in (1,2):
                         rows = []
                         for rn in range(1,5):
                             rows.append({"Roda":f"Roda {rn}","Diameter":row.get(f"Diameter B{bn} R{rn}",""),"Flens":row.get(f"Flens B{bn} R{rn}",""),"Bidang Jalan":row.get(f"Bidang Jalan B{bn} R{rn}","")})
                         st.markdown(f"**Hasil pengukuran Bogie {bn}**")
-                        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                        st.dataframe(
+                            pd.DataFrame(rows), use_container_width=True, hide_index=True,
+                            column_config={
+                                "Roda": st.column_config.TextColumn("Posisi", width=105),
+                                "Diameter": st.column_config.TextColumn("Diameter", width=115),
+                                "Flens": st.column_config.TextColumn("Flens", width=105),
+                                "Bidang Jalan": st.column_config.TextColumn("Bidang jalan", width=135),
+                            }
+                        )
                     if row.get("Foto Sarana", ""): st.markdown(f"[📷 Buka foto sarana]({row['Foto Sarana']})")
                     if row["Foto Sebelum"]: st.markdown(f"[📷 Buka foto sebelum]({row['Foto Sebelum']})")
                     if row.get("Foto Saat Perbaikan", ""): st.markdown(f"[📷 Buka foto saat perbaikan]({row['Foto Saat Perbaikan']})")
